@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = VietAIVoice
 
-VietAIVoice_FILES = Sources/Models.swift Sources/LiveAIVoiceEngine.swift Sources/ContentView.swift Sources/AIVoiceChangerApp.swift
+VietAIVoice_FILES = Sources/Models.swift Sources/VoiceDSP.swift Sources/LiveAIVoiceEngine.swift Sources/ContentView.swift Sources/AIVoiceChangerApp.swift
 VietAIVoice_SWIFTFLAGS = -parse-as-library
 VietAIVoice_FRAMEWORKS = UIKit Foundation SwiftUI AVFoundation Speech Combine
 

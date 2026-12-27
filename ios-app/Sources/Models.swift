@@ -31,13 +31,15 @@ enum VoiceGender: String, CaseIterable, Identifiable {
 enum ChangerMode: String, CaseIterable, Identifiable {
     case aiRealistic = "ai"
     case directZeroLatency = "direct"
+    case voiceLab = "lab"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .aiRealistic: return "Giọng AI (Thật)"
-        case .directZeroLatency: return "Live Mic 0ms"
+        case .aiRealistic: return "Giọng AI"
+        case .directZeroLatency: return "Live Mic"
+        case .voiceLab: return "Thu Data & Ghi Âm"
         }
     }
 }
@@ -165,4 +167,34 @@ struct AIVoicePreset: Identifiable, Equatable {
     static func presets(for gender: VoiceGender) -> [AIVoicePreset] {
         all.filter { $0.gender == gender }
     }
+}
+
+struct CustomVoiceProfile: Codable, Identifiable, Equatable {
+    let id: String
+    var name: String
+    var sampleCount: Int
+    var targetF0Hz: Double
+    var userBaseF0Hz: Double
+    var pitchSemitones: Double
+    var lowGainDb: Float
+    var midFreqHz: Float
+    var midGainDb: Float
+    var highGainDb: Float
+
+    var genderHint: VoiceGender {
+        return targetF0Hz >= 165.0 ? .female : .male
+    }
+
+    var summaryText: String {
+        let sign = pitchSemitones >= 0 ? "+" : ""
+        return "\(Int(targetF0Hz.rounded())) Hz • \(sign)\(String(format: "%.1f", pitchSemitones)) st • \(sampleCount) mẫu"
+    }
+}
+
+struct RecordedClip: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let url: URL
+    let sizeKB: Int
+    let createdAtText: String
 }

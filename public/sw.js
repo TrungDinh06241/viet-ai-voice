@@ -1,10 +1,11 @@
-const CACHE_NAME = "vietai-voice-v1";
+const CACHE_NAME = "vietai-voice-v2";
 const CORE_ASSETS = [
   "/",
   "/css/style.css",
   "/js/app.js",
   "/js/wav-vad.js",
   "/js/direct-dsp.js",
+  "/js/voice-profiler.js",
   "/worklets/pitch-worklet.js",
   "/manifest.json",
 ];

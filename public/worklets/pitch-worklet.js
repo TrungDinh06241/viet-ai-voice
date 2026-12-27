@@ -1,6 +1,7 @@
 /**
- * VietAI Voice Changer - Low-Latency Dual-Grain Pitch Shifter Worklet
- * For Tab 2 (Live Mic 0ms) direct voice transformation.
+ * VietAI Voice Changer - Studio Denoised Low-Latency Pitch Shifter Worklet
+ * Adds hysteresis downward expander / noise gate with 55ms hold so Vietnamese
+ * word endings stay intact while room hum/fan noise is smoothly attenuated.
  */
 
 class PitchWorkletProcessor extends AudioWorkletProcessor {
@@ -15,9 +16,9 @@ class PitchWorkletProcessor extends AudioWorkletProcessor {
       },
       {
         name: "noiseGateDb",
-        defaultValue: -52,
-        minValue: -80,
-        maxValue: -12,
+        defaultValue: -44,
+        minValue: -75,
+        maxValue: -15,
         automationRate: "k-rate",
       },
       {
@@ -40,7 +41,9 @@ class PitchWorkletProcessor extends AudioWorkletProcessor {
     this.grainSize = 2048;
     this.phaseA = 0.0;
     this.envRms = 0.0;
-    this.gateGain = 1.0;
+    this.gateGain = 0.0;
+    this.holdCounter = 0;
+    this.holdSamples = Math.max(1, Math.floor(sampleRate * 0.055));
     this.lastNoise = 0.0;
   }
 
@@ -64,7 +67,9 @@ class PitchWorkletProcessor extends AudioWorkletProcessor {
 
     const inCh = input[0];
     const pitchFactor = parameters.pitchFactor[0];
-    const gateThreshold = Math.pow(10, parameters.noiseGateDb[0] / 20);
+    const noiseGateDb = parameters.noiseGateDb[0];
+    const openThreshold = Math.pow(10, noiseGateDb / 20);
+    const closeThreshold = Math.pow(10, (noiseGateDb - 4.5) / 20);
     const breathiness = parameters.breathiness[0];
     const phaseStep = (1.0 - pitchFactor) / this.grainSize;
     const bypass = Math.abs(pitchFactor - 1.0) < 0.005;
@@ -72,11 +77,22 @@ class PitchWorkletProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < inCh.length; i++) {
       const s = inCh[i];
       const absS = Math.abs(s);
-      const envCoeff = absS > this.envRms ? 0.08 : 0.0025;
+      const envCoeff = absS > this.envRms ? 0.14 : 0.004;
       this.envRms += envCoeff * (absS - this.envRms);
 
-      const targetGate = this.envRms >= gateThreshold ? 1.0 : 0.0;
-      const gCoeff = targetGate > this.gateGain ? 0.05 : 0.003;
+      let targetGate = 0.0;
+      if (this.envRms >= openThreshold) {
+        this.holdCounter = this.holdSamples;
+        targetGate = 1.0;
+      } else if (this.holdCounter > 0) {
+        this.holdCounter--;
+        targetGate = 1.0;
+      } else if (this.envRms >= closeThreshold) {
+        const ratio = (this.envRms - closeThreshold) / Math.max(1e-6, openThreshold - closeThreshold);
+        targetGate = Math.pow(Math.max(0.0, Math.min(1.0, ratio)), 2.2);
+      }
+
+      const gCoeff = targetGate > this.gateGain ? 0.12 : 0.004;
       this.gateGain += gCoeff * (targetGate - this.gateGain);
 
       const gated = s * this.gateGain;
@@ -96,12 +112,15 @@ class PitchWorkletProcessor extends AudioWorkletProcessor {
         out = a + b;
       }
 
-      if (breathiness > 0.001 && this.gateGain > 0.1) {
+      if (breathiness > 0.001 && this.gateGain > 0.15) {
         const white = Math.random() * 2.0 - 1.0;
         const hp = white - this.lastNoise;
         this.lastNoise = white * 0.72;
-        out += hp * breathiness * 0.07 * Math.min(1.0, this.envRms * 8.0);
+        out += hp * breathiness * 0.055 * Math.min(1.0, this.envRms * 8.0);
       }
+
+      // Soft clip protection
+      out = Math.tanh(out * 1.1);
 
       for (let ch = 0; ch < output.length; ch++) {
         output[ch][i] = out;

@@ -1,5 +1,6 @@
 import { WavVadEngine } from "/js/wav-vad.js";
 import { DirectDspEngine, DIRECT_PRESETS } from "/js/direct-dsp.js";
+import { VoiceProfiler } from "/js/voice-profiler.js";
 
 const DEFAULT_PROFILES = [
   { id: "female_natural", gender: "female", name: "Nữ Tự Nhiên (Hoài Mỹ)", short_name: "Tự Nhiên", description: "Giọng nữ chuẩn, tự nhiên" },
@@ -64,6 +65,23 @@ const dPitchVal = document.getElementById("dPitchVal");
 const dFormantVal = document.getElementById("dFormantVal");
 const dGateVal = document.getElementById("dGateVal");
 const dVolVal = document.getElementById("dVolVal");
+const calibrateNoiseBtn = document.getElementById("calibrateNoiseBtn");
+const directRecordBtn = document.getElementById("directRecordBtn");
+const directRecordingBox = document.getElementById("directRecordingBox");
+const directRecordedAudio = document.getElementById("directRecordedAudio");
+const directDownloadWav = document.getElementById("directDownloadWav");
+const directShareWavBtn = document.getElementById("directShareWavBtn");
+const directCustomProfilesBar = document.getElementById("directCustomProfilesBar");
+
+// Tab Lab DOM
+const baseVoiceBadge = document.getElementById("baseVoiceBadge");
+const measureBaseVoiceBtn = document.getElementById("measureBaseVoiceBtn");
+const customVoiceCount = document.getElementById("customVoiceCount");
+const customVoiceNameInput = document.getElementById("customVoiceNameInput");
+const recordVoiceDataBtn = document.getElementById("recordVoiceDataBtn");
+const uploadVoiceSampleInput = document.getElementById("uploadVoiceSampleInput");
+const voiceLabStatusBox = document.getElementById("voiceLabStatusBox");
+const customVoiceList = document.getElementById("customVoiceList");
 
 // Tab 3 DOM
 const iphoneHttpsUrl = document.getElementById("iphoneHttpsUrl");
@@ -117,10 +135,23 @@ let wavRequestsInFlight = 0;
 // History
 let historyItems = [];
 
-// Direct DSP
+// Direct DSP & Voice Lab state
 const directEngine = new DirectDspEngine();
 let directWaveAnim = null;
 let aiWaveAnim = null;
+let lastDirectWavBlob = null;
+let lastDirectWavUrl = null;
+const STORAGE_CUSTOM_KEY = "vietai_custom_voices_v1";
+const STORAGE_BASE_F0_KEY = "vietai_user_base_f0_v1";
+let userBaseF0 = Number(localStorage.getItem(STORAGE_BASE_F0_KEY)) || 135;
+let customVoices = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_CUSTOM_KEY) || "[]");
+  } catch {
+    return [];
+  }
+})();
+let activeCustomVoiceId = null;
 
 // --- Service Worker ---
 if ("serviceWorker" in navigator) {
@@ -961,6 +992,7 @@ directMicBtn.addEventListener("click", async () => {
       directRingWrap.classList.add("active");
       directMicBtn.textContent = "⏹️";
       directMicLabel.textContent = "Live Mic 0ms ĐANG BẬT (Nên đeo tai nghe)";
+      directRecordBtn.disabled = false;
       setStatus("listening", "Live Mic 0ms");
       startDirectWaveLoop();
     } catch (err) {
@@ -970,15 +1002,267 @@ directMicBtn.addEventListener("click", async () => {
 });
 
 async function stopDirectDsp() {
+  if (directEngine.isRecording) {
+    finalizeDirectRecording();
+  }
   await directEngine.stop();
   directMicBtn.classList.remove("active");
   directRingWrap.classList.remove("active");
   directMicBtn.textContent = "⚡";
-  directMicLabel.textContent = "Chạm để BẬT Live Mic 0ms (Âm sắc trực tiếp)";
+  directMicLabel.textContent = "Chạm để BẬT Live Mic 0ms (Đã nâng cấp lọc tạp âm)";
+  directRecordBtn.disabled = true;
+  directRecordBtn.textContent = "⏺️ Ghi âm Live Mic (.wav)";
   setStatus("", "Sẵn sàng");
   if (directWaveAnim) cancelAnimationFrame(directWaveAnim);
   drawIdleCanvas(directWaveCtx, directWaveCanvas);
 }
+
+function finalizeDirectRecording() {
+  const blob = directEngine.stopRecording();
+  directRecordBtn.textContent = "⏺️ Ghi âm Live Mic (.wav)";
+  if (!blob) return;
+  if (lastDirectWavUrl) URL.revokeObjectURL(lastDirectWavUrl);
+  lastDirectWavBlob = blob;
+  lastDirectWavUrl = URL.createObjectURL(blob);
+  directRecordedAudio.src = lastDirectWavUrl;
+  directDownloadWav.href = lastDirectWavUrl;
+  directDownloadWav.download = `vietai-livemic-${Date.now()}.wav`;
+  directRecordingBox.style.display = "block";
+}
+
+calibrateNoiseBtn?.addEventListener("click", async () => {
+  calibrateNoiseBtn.disabled = true;
+  const prevLabel = calibrateNoiseBtn.textContent;
+  calibrateNoiseBtn.textContent = "⏳ Im lặng 2 giây...";
+  try {
+    const suggested = await directEngine.calibrateNoiseFloor(2000);
+    dGateSlider.value = String(suggested);
+    updateDirectSliders();
+    directMicLabel.textContent = `Đã tự khử ồn phòng: ngưỡng ${suggested} dB`;
+  } catch (err) {
+    alert("Không đo được ồn phòng: " + (err.message || err));
+  } finally {
+    calibrateNoiseBtn.disabled = false;
+    calibrateNoiseBtn.textContent = prevLabel;
+  }
+});
+
+directRecordBtn?.addEventListener("click", () => {
+  if (!directEngine.isRecording) {
+    if (directEngine.startRecording()) {
+      directRecordBtn.textContent = "⏹️ Dừng & Lưu .WAV";
+    }
+  } else {
+    finalizeDirectRecording();
+  }
+});
+
+directShareWavBtn?.addEventListener("click", async () => {
+  if (!lastDirectWavBlob) return;
+  try {
+    const file = new File([lastDirectWavBlob], `vietai-livemic-${Date.now()}.wav`, { type: "audio/wav" });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Ghi âm Live Mic đổi giọng" });
+    } else {
+      alert("Trình duyệt này chưa hỗ trợ chia sẻ trực tiếp. Hãy bấm 'Tải file .WAV'.");
+    }
+  } catch {
+    // Canceled
+  }
+});
+
+// --- Tab Lab: Custom Voice Data Collector ---
+function saveCustomVoices() {
+  localStorage.setItem(STORAGE_CUSTOM_KEY, JSON.stringify(customVoices));
+}
+
+function updateBaseVoiceBadge() {
+  if (!baseVoiceBadge) return;
+  const label = userBaseF0 >= 165 ? "Nữ" : "Nam";
+  baseVoiceBadge.textContent = `~${Math.round(userBaseF0)} Hz (${label})`;
+}
+
+function renderCustomVoices() {
+  if (customVoiceCount) customVoiceCount.textContent = `${customVoices.length} giọng`;
+  if (directCustomProfilesBar) {
+    directCustomProfilesBar.innerHTML = "";
+    for (const v of customVoices) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `direct-preset-btn ${activeCustomVoiceId === v.id ? "active" : ""}`;
+      btn.textContent = `🧬 ${v.name} (${v.pitchSemitones >= 0 ? "+" : ""}${v.pitchSemitones} st)`;
+      btn.addEventListener("click", () => applyCustomVoice(v.id));
+      directCustomProfilesBar.appendChild(btn);
+    }
+  }
+
+  if (!customVoiceList) return;
+  if (customVoices.length === 0) {
+    customVoiceList.innerHTML =
+      '<div class="history-empty">Chưa có mẫu giọng tùy chỉnh nào. Hãy thu mẫu giọng hoặc tải file âm thanh mẫu lên ở trên!</div>';
+    return;
+  }
+
+  customVoiceList.innerHTML = "";
+  for (const v of customVoices) {
+    const item = document.createElement("div");
+    item.className = "history-item";
+    item.innerHTML = `
+      <div class="history-meta">
+        <strong>🧬 ${escapeHtml(v.name)}</strong>
+        <span>~${v.f0} Hz • ${v.pitchSemitones >= 0 ? "+" : ""}${v.pitchSemitones} st • ${v.sampleCount} mẫu</span>
+      </div>
+    `;
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "chip-btn";
+    useBtn.textContent = activeCustomVoiceId === v.id ? "✅ Đang dùng" : "Áp dụng cho Mic";
+    useBtn.addEventListener("click", () => applyCustomVoice(v.id));
+
+    const addMoreBtn = document.createElement("button");
+    addMoreBtn.type = "button";
+    addMoreBtn.className = "chip-btn";
+    addMoreBtn.textContent = "+ Thu thêm data (5s)";
+    addMoreBtn.addEventListener("click", () => collectSampleFromMic(v.name, v.id));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "chip-btn";
+    delBtn.textContent = "Xóa";
+    delBtn.addEventListener("click", () => {
+      customVoices = customVoices.filter((x) => x.id !== v.id);
+      if (activeCustomVoiceId === v.id) activeCustomVoiceId = null;
+      saveCustomVoices();
+      renderCustomVoices();
+    });
+
+    actions.append(useBtn, addMoreBtn, delBtn);
+    item.appendChild(actions);
+    customVoiceList.appendChild(item);
+  }
+}
+
+function applyCustomVoice(id) {
+  const v = customVoices.find((x) => x.id === id);
+  if (!v) return;
+  activeCustomVoiceId = id;
+  dPitchSlider.value = String(v.pitchSemitones);
+  dFormantSlider.value = String(v.formantShift);
+  directEngine.applyParams({
+    pitchSemitones: v.pitchSemitones,
+    formantShift: v.formantShift,
+    warmthDb: v.warmthDb,
+    brightnessDb: v.brightnessDb,
+  });
+  updateDirectSliders();
+  renderCustomVoices();
+  voiceLabStatusBox.textContent = `Đã áp dụng giọng "${v.name}" cho Live Mic!`;
+}
+
+function upsertCustomVoiceSample(name, samples, sampleRate, appendId = null) {
+  const f0 = VoiceProfiler.estimatePitchHz(samples, sampleRate);
+  if (!f0) {
+    voiceLabStatusBox.textContent = "Chưa nghe rõ giọng nói trong mẫu. Hãy nói/phát to và rõ hơn!";
+    return;
+  }
+  const timbre = VoiceProfiler.analyzeTimbre(samples, sampleRate);
+
+  if (appendId) {
+    const idx = customVoices.findIndex((x) => x.id === appendId);
+    if (idx !== -1) {
+      const old = customVoices[idx];
+      const n = old.sampleCount;
+      const mergedF0 = Math.round((old.f0 * n + f0) / (n + 1));
+      const updated = {
+        ...old,
+        f0: mergedF0,
+        warmthDb: Math.round((old.warmthDb * n + timbre.warmthDb) / (n + 1)),
+        brightnessDb: Math.round((old.brightnessDb * n + timbre.brightnessDb) / (n + 1)),
+        formantShift: Math.round((old.formantShift * n + timbre.formantShift) / (n + 1)),
+        sampleCount: n + 1,
+        pitchSemitones: VoiceProfiler.computePitchSemitones(mergedF0, userBaseF0),
+      };
+      customVoices[idx] = updated;
+      saveCustomVoices();
+      applyCustomVoice(updated.id);
+      voiceLabStatusBox.textContent = `Đã bổ sung thêm data cho "${updated.name}" (${updated.sampleCount} mẫu, ~${updated.f0} Hz)!`;
+      return;
+    }
+  }
+
+  const profile = {
+    id: String(Date.now()),
+    name: (name || "").trim() || `Giọng mẫu #${customVoices.length + 1}`,
+    f0,
+    warmthDb: timbre.warmthDb,
+    brightnessDb: timbre.brightnessDb,
+    formantShift: timbre.formantShift,
+    sampleCount: 1,
+    pitchSemitones: VoiceProfiler.computePitchSemitones(f0, userBaseF0),
+  };
+  customVoices.unshift(profile);
+  saveCustomVoices();
+  applyCustomVoice(profile.id);
+  voiceLabStatusBox.textContent = `Đã tạo giọng "${profile.name}" (~${f0} Hz) và áp dụng cho Live Mic!`;
+}
+
+async function collectSampleFromMic(name, appendId = null) {
+  recordVoiceDataBtn.disabled = true;
+  voiceLabStatusBox.textContent = "Đang thu mẫu giọng (5 giây)... hãy nói hoặc phát mẫu giọng mục tiêu!";
+  try {
+    const { samples, sampleRate } = await VoiceProfiler.captureMicPCM(5000);
+    upsertCustomVoiceSample(name, samples, sampleRate, appendId);
+    if (!appendId && customVoiceNameInput) customVoiceNameInput.value = "";
+  } catch (err) {
+    voiceLabStatusBox.textContent = "Lỗi thu mẫu: " + (err.message || err);
+  } finally {
+    recordVoiceDataBtn.disabled = false;
+  }
+}
+
+measureBaseVoiceBtn?.addEventListener("click", async () => {
+  measureBaseVoiceBtn.disabled = true;
+  voiceLabStatusBox.textContent = "Hãy nói bình thường trong 4 giây để đo giọng gốc...";
+  try {
+    const { samples, sampleRate } = await VoiceProfiler.captureMicPCM(4000);
+    const f0 = VoiceProfiler.estimatePitchHz(samples, sampleRate);
+    if (f0) {
+      userBaseF0 = f0;
+      localStorage.setItem(STORAGE_BASE_F0_KEY, String(f0));
+      updateBaseVoiceBadge();
+      voiceLabStatusBox.textContent = `Đã đo giọng gốc của bạn: ~${f0} Hz.`;
+    } else {
+      voiceLabStatusBox.textContent = "Chưa nghe rõ giọng nói. Hãy thử lại gần Micro hơn!";
+    }
+  } catch (err) {
+    voiceLabStatusBox.textContent = "Lỗi đo giọng gốc: " + (err.message || err);
+  } finally {
+    measureBaseVoiceBtn.disabled = false;
+  }
+});
+
+recordVoiceDataBtn?.addEventListener("click", () => {
+  collectSampleFromMic(customVoiceNameInput?.value || "", null);
+});
+
+uploadVoiceSampleInput?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  voiceLabStatusBox.textContent = `Đang phân tích file "${file.name}"...`;
+  try {
+    const { samples, sampleRate } = await VoiceProfiler.decodeFilePCM(file);
+    const name = customVoiceNameInput?.value.trim() || file.name.replace(/\.[^.]+$/, "");
+    upsertCustomVoiceSample(name, samples, sampleRate, null);
+    if (customVoiceNameInput) customVoiceNameInput.value = "";
+  } catch (err) {
+    voiceLabStatusBox.textContent = "Lỗi đọc file âm thanh: " + (err.message || err);
+  } finally {
+    uploadVoiceSampleInput.value = "";
+  }
+});
 
 function startDirectWaveLoop() {
   const data = new Uint8Array(256);
@@ -1066,6 +1350,8 @@ function escapeHtml(str) {
 // --- Init ---
 updateSliderLabels();
 updateDirectSliders();
+updateBaseVoiceBadge();
+renderCustomVoices();
 drawIdleCanvas(aiWaveCtx, aiWaveCanvas);
 drawIdleCanvas(directWaveCtx, directWaveCanvas);
 loadServerInfo();

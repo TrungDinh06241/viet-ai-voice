@@ -29,9 +29,10 @@
     </header>
 
     <nav class="tab-bar" role="tablist">
-      <button class="tab-btn active" data-tab="ai" role="tab">🎙️ Giọng AI (Thật)</button>
-      <button class="tab-btn" data-tab="direct" role="tab">⚡ Live Mic 0ms</button>
-      <button class="tab-btn" data-tab="ios" role="tab">📱 App iPhone (.ipa)</button>
+      <button class="tab-btn active" data-tab="ai" role="tab">🎙️ Giọng AI</button>
+      <button class="tab-btn" data-tab="direct" role="tab">⚡ Live Mic</button>
+      <button class="tab-btn" data-tab="lab" role="tab">🧬 Thu Data</button>
+      <button class="tab-btn" data-tab="ios" role="tab">📱 App .ipa</button>
     </nav>
 
     <!-- TAB 1: LIVE AI VOICE -->
@@ -170,17 +171,28 @@
             ⚡
           </button>
         </div>
-        <div class="mic-status-label" id="directMicLabel">Chạm để BẬT Live Mic 0ms (Âm sắc trực tiếp)</div>
+        <div class="mic-status-label" id="directMicLabel">Chạm để BẬT Live Mic 0ms (Đã nâng cấp lọc tạp âm)</div>
         <div class="mic-sub-status">
-          Đổi cao độ &amp; vòm họng ngay trên giọng thật của bạn (không độ trễ). <strong>Nên đeo tai nghe để tránh hú loa!</strong>
+          Lọc ù 95Hz + cắt xì 6.6kHz + Noise Gate mượt. <strong>Nên đeo tai nghe để tránh hú loa!</strong>
+        </div>
+        <div class="btn-row" style="justify-content: center; margin-bottom: 10px;">
+          <button class="secondary-btn" id="calibrateNoiseBtn" type="button">🔇 Tự khử ồn phòng (2s)</button>
+          <button class="secondary-btn" id="directRecordBtn" type="button" disabled>⏺️ Ghi âm Live Mic (.wav)</button>
         </div>
         <canvas class="wave-canvas" id="directWaveCanvas" width="680" height="68"></canvas>
+        <div id="directRecordingBox" style="display:none; width:100%; margin-top:8px; text-align:left;">
+          <audio id="directRecordedAudio" controls style="width:100%; margin-bottom:6px;"></audio>
+          <div class="btn-row" style="margin-top:0;">
+            <a class="primary-btn" id="directDownloadWav" download="vietai-livemic.wav">⬇️ Tải file .WAV</a>
+            <button class="secondary-btn" id="directShareWavBtn" type="button">📤 Chia sẻ</button>
+          </div>
+        </div>
       </div>
 
       <div class="card">
         <div class="card-title-row">
           <h2>Chọn chế độ biến đổi trực tiếp</h2>
-          <span class="hint-tag">AudioWorklet</span>
+          <span class="hint-tag">AudioWorklet v1.2</span>
         </div>
         <div class="direct-preset-grid" id="directPresetGrid">
           <button class="direct-preset-btn active" data-preset="male_to_female" type="button">👨→👩 Nam → Nữ</button>
@@ -189,6 +201,7 @@
           <button class="direct-preset-btn" data-preset="deep_radio" type="button">📻 Trầm Ấm (Radio)</button>
           <button class="direct-preset-btn" data-preset="original" type="button">🔊 Giọng Gốc</button>
         </div>
+        <div id="directCustomProfilesBar" class="direct-preset-grid" style="margin-top: 8px;"></div>
 
         <div class="sliders-grid" style="margin-top: 14px;">
           <div class="slider-item">
@@ -200,13 +213,55 @@
             <input type="range" id="dFormantSlider" min="-45" max="45" step="1" value="26" />
           </div>
           <div class="slider-item">
-            <label><span>Chống ồn (Noise Gate)</span><strong id="dGateVal">-52 dB</strong></label>
-            <input type="range" id="dGateSlider" min="-75" max="-20" step="1" value="-52" />
+            <label><span>Lọc tạp âm (Noise Gate)</span><strong id="dGateVal">-44 dB</strong></label>
+            <input type="range" id="dGateSlider" min="-75" max="-18" step="1" value="-44" />
           </div>
           <div class="slider-item">
             <label><span>Âm lượng</span><strong id="dVolVal">90%</strong></label>
             <input type="range" id="dVolSlider" min="0" max="180" step="5" value="90" />
           </div>
+        </div>
+        <div class="callout-warn">
+          <strong>Để người khác nghe khi Call / chơi Liên Quân:</strong>
+          iOS khóa micro giữa các app và Garena sẽ khóa nick nếu can thiệp file game. Trên <strong>PC</strong> hãy cài
+          <strong>VB-Cable</strong> miễn phí làm Micro ảo (chọn <code>CABLE Input</code> trong mục Loa/Tai nghe của trang này).
+          Trên <strong>iPhone chơi game</strong>, nối âm thanh từ máy chạy app vào đường Mic máy chơi game bằng <strong>cáp chia Mic TRRS / Soundcard mini</strong>.
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: VOICE LAB (CUSTOM VOICE DATA COLLECTOR) -->
+    <section class="tab-panel" id="tab-lab">
+      <div class="card">
+        <div class="card-title-row">
+          <h2>1. Đo giọng gốc của bạn</h2>
+          <span class="hint-tag" id="baseVoiceBadge">~135 Hz (Nam)</span>
+        </div>
+        <p style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 10px;">
+          Giúp hệ thống tính đúng khoảng dịch cao độ và âm sắc khi bạn thu data mẫu giọng mới để bổ sung vào Live Mic &amp; Giọng AI.
+        </p>
+        <button class="secondary-btn" id="measureBaseVoiceBtn" type="button">🎤 Bắt đầu đo giọng gốc (4 giây)</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>2. Thu Data bổ sung giọng mới cho Mic</h2>
+          <span class="hint-tag" id="customVoiceCount">0 giọng</span>
+        </div>
+        <div class="text-speak-row" style="margin-bottom: 10px;">
+          <input type="text" id="customVoiceNameInput" placeholder="Đặt tên giọng (vd: Nữ dễ thương, Nam trầm...)" maxlength="40" />
+        </div>
+        <div class="btn-row" style="margin-top: 0;">
+          <button class="primary-btn" id="recordVoiceDataBtn" type="button">🎙️ Thu mẫu giọng mới (5 giây)</button>
+          <label class="secondary-btn" style="cursor: pointer;">
+            📁 Tải file mẫu (.wav/.mp3/.m4a)
+            <input type="file" id="uploadVoiceSampleInput" accept="audio/*" style="display: none;" />
+          </label>
+        </div>
+        <div id="voiceLabStatusBox" style="font-size: 0.82rem; color: #fde68a; margin-top: 10px;"></div>
+
+        <div class="history-list" id="customVoiceList" style="margin-top: 12px;">
+          <div class="history-empty">Chưa có mẫu giọng tùy chỉnh nào. Hãy thu mẫu giọng hoặc tải file âm thanh mẫu lên ở trên!</div>
         </div>
       </div>
     </section>
