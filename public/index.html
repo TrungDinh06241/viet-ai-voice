@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#6366f1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Đổi Giọng AI" />
+  <title>VietAI Voice — Đổi Giọng AI Nam/Nữ Tiếng Việt</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/api/app-icon.png" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">🎙️</div>
+        <div>
+          <h1>VietAI Voice Changer</h1>
+          <p>Đổi giọng Nam ↔ Nữ AI tiếng Việt trực tiếp</p>
+        </div>
+      </div>
+      <div class="status-badge" id="statusBadge">
+        <span class="status-dot"></span>
+        <span id="statusText">Sẵn sàng</span>
+      </div>
+    </header>
+
+    <nav class="tab-bar" role="tablist">
+      <button class="tab-btn active" data-tab="ai" role="tab">🎙️ Giọng AI (Thật)</button>
+      <button class="tab-btn" data-tab="direct" role="tab">⚡ Live Mic 0ms</button>
+      <button class="tab-btn" data-tab="ios" role="tab">📱 App iPhone (.ipa)</button>
+    </nav>
+
+    <!-- TAB 1: LIVE AI VOICE -->
+    <section class="tab-panel active" id="tab-ai">
+      <div class="card">
+        <div class="card-title-row">
+          <h2>1. Chọn giọng AI đầu ra</h2>
+          <button class="mini-action-btn" id="previewVoiceBtn" type="button">🔊 Nghe thử</button>
+        </div>
+
+        <div class="gender-switch">
+          <button class="gender-btn female active" data-gender="female" id="genderFemaleBtn" type="button">
+            <span class="emoji">👩</span>
+            <div>
+              <strong>Giọng Nữ AI</strong>
+              <span>Hoài Mỹ (Neural)</span>
+            </div>
+          </button>
+          <button class="gender-btn male" data-gender="male" id="genderMaleBtn" type="button">
+            <span class="emoji">👨</span>
+            <div>
+              <strong>Giọng Nam AI</strong>
+              <span>Nam Minh (Neural)</span>
+            </div>
+          </button>
+        </div>
+
+        <div class="profile-grid" id="profileGrid"></div>
+      </div>
+
+      <div class="card mic-hero">
+        <div class="mic-ring-wrap" id="micRingWrap">
+          <div class="mic-pulse"></div>
+          <button class="mic-main-btn" id="aiMicBtn" type="button" aria-label="Bật hoặc tắt micro AI">
+            🎙️
+          </button>
+        </div>
+
+        <div class="mic-status-label" id="aiMicLabel">Chạm để BẬT Micro đổi giọng AI</div>
+        <div class="mic-sub-status" id="aiSubStatus">Nói tiếng Việt bình thường → tự phát giọng AI ra loa/tai nghe</div>
+
+        <canvas class="wave-canvas" id="aiWaveCanvas" width="680" height="68"></canvas>
+
+        <div class="transcript-box">
+          <label>Lời bạn vừa nói (Live Transcript)</label>
+          <div class="transcript-text placeholder" id="transcriptText">
+            Chưa có nội dung. Hãy bấm Micro và nói thử "Xin chào mọi người"...
+          </div>
+        </div>
+
+        <div class="mode-toggles">
+          <div class="seg-group" id="outputModeGroup">
+            <button class="seg-btn active" data-output="speaker" type="button">
+              🔊 Loa ngoài<br /><small>Chống lặp giọng</small>
+            </button>
+            <button class="seg-btn" data-output="headphone" type="button">
+              🎧 Tai nghe / AirPods<br /><small>Nói liên tục</small>
+            </button>
+          </div>
+
+          <div class="seg-group" id="sttModeGroup">
+            <button class="seg-btn active" data-stt="browser" type="button">
+              ⚡ Siêu tốc<br /><small>Browser STT</small>
+            </button>
+            <button class="seg-btn" data-stt="server" type="button">
+              🎯 Chuẩn Server<br /><small>WAV 16kHz</small>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>2. Tinh chỉnh giọng & độ nhạy</h2>
+          <button class="mini-action-btn" id="resetAiSlidersBtn" type="button">Đặt lại</button>
+        </div>
+
+        <div class="sliders-grid">
+          <div class="slider-item">
+            <label><span>Tốc độ nói</span><strong id="rateVal">+0%</strong></label>
+            <input type="range" id="rateSlider" min="-25" max="35" step="1" value="0" />
+          </div>
+          <div class="slider-item">
+            <label><span>Cao độ giọng AI</span><strong id="pitchVal">+0Hz</strong></label>
+            <input type="range" id="pitchSlider" min="-15" max="15" step="1" value="0" />
+          </div>
+          <div class="slider-item">
+            <label><span>Độ trễ ngắt câu</span><strong id="pauseVal">0.65s</strong></label>
+            <input type="range" id="pauseSlider" min="0.4" max="1.4" step="0.05" value="0.65" />
+          </div>
+          <div class="slider-item">
+            <label><span>Âm lượng phát</span><strong id="volVal">100%</strong></label>
+            <input type="range" id="volSlider" min="50" max="150" step="5" value="100" />
+          </div>
+        </div>
+
+        <div class="select-row" id="sinkSelectRow" style="display: none;">
+          <label for="sinkSelect">Loa / Tai nghe:</label>
+          <select id="sinkSelect"></select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>3. Hoặc gõ câu bất kỳ để phát ngay</h2>
+          <span class="hint-tag">Phát trực tiếp</span>
+        </div>
+        <div class="text-speak-row">
+          <input
+            type="text"
+            id="quickTextInput"
+            placeholder="Nhập câu tiếng Việt muốn phát bằng giọng AI..."
+            maxlength="500"
+          />
+          <button class="primary-btn" id="quickSpeakBtn" type="button">Phát giọng AI</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>Lịch sử câu vừa chuyển đổi</h2>
+          <button class="mini-action-btn" id="clearHistoryBtn" type="button">Xóa lịch sử</button>
+        </div>
+        <div class="history-list" id="historyList">
+          <div class="history-empty">Các câu bạn nói sẽ hiện ở đây để nghe lại, tải MP3 hoặc chia sẻ sang Zalo/Messenger.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: DIRECT 0MS DSP -->
+    <section class="tab-panel" id="tab-direct">
+      <div class="card mic-hero">
+        <div class="mic-ring-wrap" id="directRingWrap">
+          <div class="mic-pulse"></div>
+          <button class="mic-main-btn" id="directMicBtn" type="button" aria-label="Bật live mic 0ms">
+            ⚡
+          </button>
+        </div>
+        <div class="mic-status-label" id="directMicLabel">Chạm để BẬT Live Mic 0ms (Âm sắc trực tiếp)</div>
+        <div class="mic-sub-status">
+          Đổi cao độ &amp; vòm họng ngay trên giọng thật của bạn (không độ trễ). <strong>Nên đeo tai nghe để tránh hú loa!</strong>
+        </div>
+        <canvas class="wave-canvas" id="directWaveCanvas" width="680" height="68"></canvas>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>Chọn chế độ biến đổi trực tiếp</h2>
+          <span class="hint-tag">AudioWorklet</span>
+        </div>
+        <div class="direct-preset-grid" id="directPresetGrid">
+          <button class="direct-preset-btn active" data-preset="male_to_female" type="button">👨→👩 Nam → Nữ</button>
+          <button class="direct-preset-btn" data-preset="female_to_male" type="button">👩→👨 Nữ → Nam</button>
+          <button class="direct-preset-btn" data-preset="anime" type="button">✨ Anime / Trẻ Em</button>
+          <button class="direct-preset-btn" data-preset="deep_radio" type="button">📻 Trầm Ấm (Radio)</button>
+          <button class="direct-preset-btn" data-preset="original" type="button">🔊 Giọng Gốc</button>
+        </div>
+
+        <div class="sliders-grid" style="margin-top: 14px;">
+          <div class="slider-item">
+            <label><span>Cao độ (Pitch)</span><strong id="dPitchVal">+5.5 st</strong></label>
+            <input type="range" id="dPitchSlider" min="-12" max="12" step="0.5" value="5.5" />
+          </div>
+          <div class="slider-item">
+            <label><span>Âm sắc (Formant)</span><strong id="dFormantVal">+26%</strong></label>
+            <input type="range" id="dFormantSlider" min="-45" max="45" step="1" value="26" />
+          </div>
+          <div class="slider-item">
+            <label><span>Chống ồn (Noise Gate)</span><strong id="dGateVal">-52 dB</strong></label>
+            <input type="range" id="dGateSlider" min="-75" max="-20" step="1" value="-52" />
+          </div>
+          <div class="slider-item">
+            <label><span>Âm lượng</span><strong id="dVolVal">90%</strong></label>
+            <input type="range" id="dVolSlider" min="0" max="180" step="5" value="90" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: IPHONE PWA & .IPA BUILDER -->
+    <section class="tab-panel" id="tab-ios">
+      <div class="card">
+        <div class="card-title-row">
+          <h2>Cách 1 (Khuyên dùng): Tải thẳng VietAIVoice.ipa để ký trên iPhone</h2>
+          <span class="hint-tag">ESign / Feather / GBox / KSign</span>
+        </div>
+        <p style="font-size: 0.85rem; color: #e2e8f0; margin-bottom: 10px;">
+          File <code>VietAIVoice.ipa</code> đã được cấu hình ký ad-hoc Mach-O (<code>LC_CODE_SIGNATURE</code>) và phát hành nguyên gốc (không bọc <code>.zip</code>) để bạn <strong>tải thẳng bằng Safari hoặc dán URL vào app ký IPA ngay trên iPhone</strong>.
+        </p>
+
+        <div class="qr-layout" style="margin-bottom: 12px;">
+          <div class="qr-box">
+            <img id="ipaQrImage" src="/api/qr" alt="Mã QR tải trực tiếp VietAIVoice.ipa" />
+          </div>
+          <div style="flex: 1;">
+            <div style="font-size: 0.82rem; font-weight: 700; color: #fde68a;" id="ipaStatusBadge">
+              ⏳ Chưa có file VietAIVoice.ipa trên máy
+            </div>
+            <div class="url-pill" id="directIpaUrlDisplay">Đang kiểm tra trạng thái .ipa...</div>
+            <div class="btn-row">
+              <button class="primary-btn" id="copyIpaUrlBtn" type="button">📋 Chép link .IPA dán vào app ký</button>
+              <a class="secondary-btn" id="downloadLocalIpaBtn" href="/download/VietAIVoice.ipa" style="display: none;">⬇️ Tải .IPA</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-speak-row" style="margin-bottom: 8px;">
+          <input
+            type="text"
+            id="ipaRepoInput"
+            placeholder="Dán link GitHub repo (vd: https://github.com/tenban/viet-ai-voice.git)"
+          />
+          <button class="secondary-btn" id="syncIpaBtn" type="button">🔄 Kiểm tra / Tải .IPA</button>
+        </div>
+        <div style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 10px;" id="ipaSyncMsg">
+          Chạy file <code>push_to_github_build_ipa.bat</code> 1 lần để GitHub macOS tự xuất file <code>VietAIVoice.ipa</code> (miễn phí, khoảng 3–4 phút).
+        </div>
+
+        <ol class="steps-list">
+          <li>Tạo 1 repo <strong>Public</strong> trống trên GitHub (<code>github.com/new</code>), rồi chạy <code>push_to_github_build_ipa.bat</code> và dán link repo vào.</li>
+          <li>Ngay khi có dấu tích xanh, quay lại đây copy <strong>link .IPA trực tiếp</strong> (hoặc quét mã QR ở trên bằng Camera iPhone).</li>
+          <li>Mở <strong>ESign / Feather / GBox / Scarlet / KSign</strong> trên iPhone → chọn <em>Thêm từ URL</em> (hoặc chọn file <code>VietAIVoice.ipa</code> vừa tải) → bấm <strong>Ký &amp; Cài đặt</strong>!</li>
+          <li>App chạy <strong>độc lập 100% trên iPhone</strong>; khi ở nhà cùng Wi-Fi có thể nhập API LAN bên dưới vào nút ⚙️ để dùng giọng Neural <strong>Hoài Mỹ / Nam Minh</strong>:
+            <div class="url-pill" id="iphoneHttpApiUrl" style="margin-top: 6px;">Đang lấy API URL...</div>
+          </li>
+        </ol>
+        <div class="btn-row">
+          <a class="secondary-btn" href="/api/ios-zip" download="VietAIVoice-iOS-IPA-Builder.zip">
+            📦 Tải gói mã nguồn iOS (.zip)
+          </a>
+          <button class="secondary-btn" id="copyHttpApiBtn" type="button">📋 Chép API URL</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2>Cách 2: Mở dùng ngay qua Safari / PWA (10 giây)</h2>
+          <span class="hint-tag">Không cần ký</span>
+        </div>
+        <div class="qr-layout">
+          <div class="qr-box">
+            <img id="qrImage" src="/api/qr" alt="Mã QR mở trên iPhone" />
+          </div>
+          <div style="flex: 1;">
+            <p style="font-size: 0.86rem; color: #e2e8f0;">
+              Dùng <strong>Camera iPhone</strong> quét mã QR (cùng mạng Wi-Fi với máy tính) để mở bằng <strong>Safari</strong>:
+            </p>
+            <div class="url-pill" id="iphoneHttpsUrl">Đang lấy địa chỉ mạng LAN...</div>
+            <div class="btn-row">
+              <button class="secondary-btn" id="copyHttpsUrlBtn" type="button">📋 Sao chép link</button>
+              <a class="secondary-btn" id="openHttpInfoBtn" href="/api/info" target="_blank" rel="noopener">Kiểm tra API</a>
+            </div>
+          </div>
+        </div>
+        <div class="callout-warn">
+          Lần đầu mở link <code>https://</code> trên iPhone, Safari sẽ hiện cảnh báo chứng chỉ nội bộ. Chọn
+          <strong>Hiện chi tiết (Show Details) → Truy cập trang web này (Visit this website)</strong>. Sau đó bấm nút
+          <strong>Chia sẻ → Thêm vào MH chính</strong> để có icon App ngay trên iPhone!
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
