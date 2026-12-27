@@ -31,13 +31,20 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
     private let synthesizer = AVSpeechSynthesizer()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private let audioEngine = AVAudioEngine()
+    private let recognitionLock = NSLock()
+
+    // Created fresh after AVAudioSession activation to avoid stale hardware formats
+    private var audioEngine: AVAudioEngine?
     private var audioPlayer: AVAudioPlayer?
     private var urlSession: URLSession!
 
-    // Direct 0ms DSP nodes
+    // Direct 0ms DSP nodes (Tap -> AVAudioPlayerNode -> TimePitch -> EQ -> mainMixerNode)
+    private var livePlayerNode: AVAudioPlayerNode?
     private var timePitchNode: AVAudioUnitTimePitch?
     private var eqNode: AVAudioUnitEQ?
+    private let bufferLock = NSLock()
+    private var pendingLiveBuffers: Int = 0
+    private var isDirectRunning: Bool = false
 
     // Anti-duplicate & echo guard
     private var speechQueue: [String] = []
@@ -47,6 +54,7 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
     private var latestPartialText = ""
     private var echoGuardActive = false
     private var shouldRestartRecognition = false
+    private var isRestartingForRoute = false
 
     override init() {
         self.serverURL = UserDefaults.standard.string(forKey: "vietai_server_url") ?? ""
@@ -58,7 +66,7 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         refreshRouteStatus()
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(handleRouteChange),
+            selector: #selector(handleRouteChange(_:)),
             name: AVAudioSession.routeChangeNotification,
             object: nil
         )
@@ -83,8 +91,25 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         completionHandler(.performDefaultHandling, nil)
     }
 
-    @objc private func handleRouteChange() {
+    @objc private func handleRouteChange(_ notification: Notification) {
         refreshRouteStatus()
+        guard let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else {
+            return
+        }
+        guard reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isRunning, !self.isRestartingForRoute else { return }
+            self.isRestartingForRoute = true
+            self.stop()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                guard let self = self else { return }
+                self.isRestartingForRoute = false
+                self.start()
+            }
+        }
     }
 
     private func refreshRouteStatus() {
@@ -125,22 +150,26 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
     }
 
     func switchMode(_ mode: ChangerMode) {
-        let wasRunning = isRunning
-        if wasRunning { stop() }
         DispatchQueue.main.async {
+            let wasRunning = self.isRunning
+            if wasRunning {
+                self.stop()
+            }
             self.selectedMode = mode
             self.statusMessage = "Đã chọn: \(mode.title)"
-        }
-        if wasRunning {
-            start()
+            if wasRunning {
+                self.start()
+            }
         }
     }
 
     func toggle() {
-        if isRunning {
-            stop()
-        } else {
-            start()
+        DispatchQueue.main.async {
+            if self.isRunning {
+                self.stop()
+            } else {
+                self.start()
+            }
         }
     }
 
@@ -148,9 +177,7 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         requestPermissions { [weak self] granted, message in
             guard let self = self else { return }
             if !granted {
-                DispatchQueue.main.async {
-                    self.statusMessage = message
-                }
+                self.statusMessage = message
                 return
             }
             self.configureAudioSession()
@@ -170,16 +197,11 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         isProcessingQueue = false
         echoGuardActive = false
 
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
+        setRecognitionRequest(nil)
         recognitionTask?.cancel()
         recognitionTask = nil
 
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
-        audioEngine.inputNode.removeTap(onBus: 0)
-        detachDirectNodes()
+        teardownAudioEngine()
 
         audioPlayer?.stop()
         audioPlayer = nil
@@ -187,41 +209,77 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
             synthesizer.stopSpeaking(at: .immediate)
         }
 
-        DispatchQueue.main.async {
+        if Thread.isMainThread {
             self.isRunning = false
             self.isSpeakingAI = false
             self.audioLevel = 0
             self.statusMessage = "Đã dừng"
+        } else {
+            DispatchQueue.main.async {
+                self.isRunning = false
+                self.isSpeakingAI = false
+                self.audioLevel = 0
+                self.statusMessage = "Đã dừng"
+            }
         }
+    }
+
+    private func teardownAudioEngine() {
+        bufferLock.lock()
+        isDirectRunning = false
+        pendingLiveBuffers = 0
+        bufferLock.unlock()
+
+        livePlayerNode?.stop()
+
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            if engine.isRunning {
+                engine.stop()
+            }
+            engine.reset()
+        }
+
+        livePlayerNode = nil
+        timePitchNode = nil
+        eqNode = nil
+        audioEngine = nil
     }
 
     func previewVoice() {
-        configureAudioSession()
-        let sample = selectedGender == .female
-            ? "Xin chào bạn, đây là giọng nữ AI tiếng Việt tự nhiên."
-            : "Xin chào bạn, đây là giọng nam AI tiếng Việt trầm ấm."
         DispatchQueue.main.async {
+            self.configureAudioSession()
+            let sample = self.selectedGender == .female
+                ? "Xin chào bạn, đây là giọng nữ AI tiếng Việt tự nhiên."
+                : "Xin chào bạn, đây là giọng nam AI tiếng Việt trầm ấm."
             self.liveTranscript = sample
+            self.enqueueSpeech(sample)
         }
-        enqueueSpeech(sample)
     }
 
     private func requestPermissions(completion: @escaping (Bool, String) -> Void) {
+        let modeAtRequest = selectedMode
         AVAudioSession.sharedInstance().requestRecordPermission { micGranted in
             guard micGranted else {
-                completion(false, "Chưa cấp quyền Micro trong Cài đặt iPhone.")
+                DispatchQueue.main.async {
+                    completion(false, "Chưa cấp quyền Micro trong Cài đặt iPhone.")
+                }
                 return
             }
-            if self.selectedMode == .directZeroLatency {
-                completion(true, "OK")
+            if modeAtRequest == .directZeroLatency {
+                DispatchQueue.main.async {
+                    completion(true, "OK")
+                }
                 return
             }
             SFSpeechRecognizer.requestAuthorization { authStatus in
-                switch authStatus {
-                case .authorized:
-                    completion(true, "OK")
-                default:
-                    completion(false, "Chưa cấp quyền Nhận diện giọng nói tiếng Việt.")
+                DispatchQueue.main.async {
+                    switch authStatus {
+                    case .authorized:
+                        completion(true, "OK")
+                    default:
+                        completion(false, "Chưa cấp quyền Nhận diện giọng nói tiếng Việt.")
+                    }
                 }
             }
         }
@@ -245,14 +303,57 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         }
     }
 
-    // MARK: - Mode 1: AI Realistic Speech-to-Voice
-    private func startAIMode() {
-        shouldRestartRecognition = true
-        beginRecognitionSession()
-        DispatchQueue.main.async {
-            self.isRunning = true
-            self.statusMessage = "Đang nghe tiếng Việt..."
+    private func setRecognitionRequest(_ req: SFSpeechAudioBufferRecognitionRequest?) {
+        recognitionLock.lock()
+        let prev = recognitionRequest
+        recognitionRequest = req
+        recognitionLock.unlock()
+        if prev !== req {
+            prev?.endAudio()
         }
+    }
+
+    private func currentRecognitionRequest() -> SFSpeechAudioBufferRecognitionRequest? {
+        recognitionLock.lock()
+        let req = recognitionRequest
+        recognitionLock.unlock()
+        return req
+    }
+
+    // MARK: - Mode 1: AI Realistic Speech-to-Voice (Single persistent input tap)
+    private func startAIMode() {
+        teardownAudioEngine()
+
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+              let tapFormat = AVAudioFormat(standardFormatWithSampleRate: hwFormat.sampleRate, channels: hwFormat.channelCount) else {
+            statusMessage = "Không tìm thấy luồng Micro hợp lệ (kiểm tra lại tai nghe/mic)."
+            return
+        }
+
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
+            guard let self = self else { return }
+            self.currentRecognitionRequest()?.append(buffer)
+            self.updateMeter(from: buffer)
+        }
+
+        self.audioEngine = engine
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            teardownAudioEngine()
+            statusMessage = "Không mở được Micro: \(error.localizedDescription)"
+            return
+        }
+
+        shouldRestartRecognition = true
+        isRunning = true
+        statusMessage = "Đang nghe tiếng Việt..."
+        beginRecognitionSession()
     }
 
     private func beginRecognitionSession() {
@@ -260,7 +361,6 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
 
         recognitionTask?.cancel()
         recognitionTask = nil
-        recognitionRequest = nil
         spokenCharCount = 0
         latestPartialText = ""
 
@@ -273,34 +373,7 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        recognitionRequest = request
-
-        let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 && format.channelCount > 0 else {
-            DispatchQueue.main.async {
-                self.statusMessage = "Không tìm thấy luồng Micro hợp lệ (kiểm tra lại tai nghe/mic)."
-            }
-            return
-        }
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self = self else { return }
-            self.recognitionRequest?.append(buffer)
-            self.updateMeter(from: buffer)
-        }
-
-        if !audioEngine.isRunning {
-            audioEngine.prepare()
-            do {
-                try audioEngine.start()
-            } catch {
-                DispatchQueue.main.async {
-                    self.statusMessage = "Không mở được Micro: \(error.localizedDescription)"
-                }
-                return
-            }
-        }
+        setRecognitionRequest(request)
 
         recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             guard let self = self else { return }
@@ -326,7 +399,7 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
             }
 
             if error != nil || (result?.isFinal ?? false) {
-                self.audioEngine.inputNode.removeTap(onBus: 0)
+                self.setRecognitionRequest(nil)
                 if self.shouldRestartRecognition {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                         self?.beginRecognitionSession()
@@ -502,43 +575,82 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         finishCurrentPlayback()
     }
 
-    // MARK: - Mode 2: Direct 0ms Live Mic DSP
+    // MARK: - Mode 2: Direct 0ms Live Mic DSP (Tap -> AVAudioPlayerNode -> TimePitch -> EQ -> Mixer)
     private func startDirectDSPMode() {
-        detachDirectNodes()
+        teardownAudioEngine()
+        configureAudioSession()
 
-        let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0,
+              let streamFormat = AVAudioFormat(standardFormatWithSampleRate: hwFormat.sampleRate, channels: hwFormat.channelCount) else {
+            self.statusMessage = "Không lấy được định dạng Micro hợp lệ."
+            return
+        }
+
+        let playerNode = AVAudioPlayerNode()
         let pitchNode = AVAudioUnitTimePitch()
         let eq = AVAudioUnitEQ(numberOfBands: 3)
 
-        timePitchNode = pitchNode
-        eqNode = eq
+        self.audioEngine = engine
+        self.livePlayerNode = playerNode
+        self.timePitchNode = pitchNode
+        self.eqNode = eq
         applyDirectDSPParams()
 
-        audioEngine.attach(pitchNode)
-        audioEngine.attach(eq)
+        engine.attach(playerNode)
+        engine.attach(pitchNode)
+        engine.attach(eq)
 
-        audioEngine.connect(inputNode, to: pitchNode, format: format)
-        audioEngine.connect(pitchNode, to: eq, format: format)
-        audioEngine.connect(eq, to: audioEngine.mainMixerNode, format: format)
+        // Safe graph: AVAudioPlayerNode -> AVAudioUnitTimePitch -> AVAudioUnitEQ -> mainMixerNode
+        engine.connect(playerNode, to: pitchNode, format: streamFormat)
+        engine.connect(pitchNode, to: eq, format: streamFormat)
+        engine.connect(eq, to: engine.mainMixerNode, format: streamFormat)
 
-        eq.removeTap(onBus: 0)
-        eq.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            self?.updateMeter(from: buffer)
+        bufferLock.lock()
+        pendingLiveBuffers = 0
+        isDirectRunning = false
+        bufferLock.unlock()
+
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 512, format: streamFormat) { [weak self] buffer, _ in
+            guard let self = self else { return }
+            self.updateMeter(from: buffer)
+            self.scheduleLiveBuffer(buffer)
         }
 
-        audioEngine.prepare()
+        engine.prepare()
         do {
-            try audioEngine.start()
-            DispatchQueue.main.async {
-                self.isRunning = true
-                self.lastEngineSource = "Live Mic 0ms (AVAudioEngine)"
-                self.statusMessage = "Live Mic 0ms đang chạy (nên đeo tai nghe)"
-            }
+            try engine.start()
+            playerNode.play()
+            bufferLock.lock()
+            isDirectRunning = true
+            bufferLock.unlock()
+            self.isRunning = true
+            self.lastEngineSource = "Live Mic (AVAudioEngine v1.1)"
+            self.statusMessage = "Live Mic đang chạy (nên đeo tai nghe)"
         } catch {
-            DispatchQueue.main.async {
-                self.statusMessage = "Lỗi bật Live Mic 0ms: \(error.localizedDescription)"
-            }
+            self.teardownAudioEngine()
+            self.statusMessage = "Lỗi bật Live Mic: \(error.localizedDescription)"
+        }
+    }
+
+    private func scheduleLiveBuffer(_ buffer: AVAudioPCMBuffer) {
+        bufferLock.lock()
+        let shouldSchedule = isDirectRunning && pendingLiveBuffers < 4
+        if shouldSchedule {
+            pendingLiveBuffers += 1
+        }
+        let player = livePlayerNode
+        bufferLock.unlock()
+
+        guard shouldSchedule, let player = player else { return }
+        player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataConsumed) { [weak self] _ in
+            guard let self = self else { return }
+            self.bufferLock.lock()
+            self.pendingLiveBuffers = max(0, self.pendingLiveBuffers - 1)
+            self.bufferLock.unlock()
         }
     }
 
@@ -566,18 +678,6 @@ final class LiveAIVoiceEngine: NSObject, ObservableObject, AVAudioPlayerDelegate
         band2.frequency = 4000
         band2.gain = isFemale ? 4.5 : -2.5
         band2.bypass = false
-    }
-
-    private func detachDirectNodes() {
-        if let pitch = timePitchNode {
-            audioEngine.detach(pitch)
-            timePitchNode = nil
-        }
-        if let eq = eqNode {
-            eq.removeTap(onBus: 0)
-            audioEngine.detach(eq)
-            eqNode = nil
-        }
     }
 
     private func updateMeter(from buffer: AVAudioPCMBuffer) {

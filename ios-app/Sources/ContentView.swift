@@ -27,7 +27,7 @@ struct ContentView: View {
                     .padding(.vertical, 12)
                 }
             }
-            .navigationTitle("Đổi Giọng AI")
+            .navigationTitle("Đổi Giọng AI v1.1")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
