@@ -1,4 +1,4 @@
-# VietAI Voice Changer — Đổi Giọng AI Nam ↔ Nữ Tiếng Việt (Web / PWA / App iOS `.ipa`)
+# VietAI Voice Changer — Đổi Giọng AI Nam ↔ Nữ Tiếng Việt (Web / App iOS `.ipa`)
 
 Ứng dụng cho phép **nói trực tiếp vào Micro → phát giọng AI Nam / Nữ tiếng Việt giống người thật** ra loa hoặc tai nghe ngay lập tức, chạy trên **PC**, **iPhone Safari/PWA**, và hỗ trợ **đóng gói file `.ipa`** cài vào iPhone qua **Sideloadly / AltStore** từ máy Windows.
 
