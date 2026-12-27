@@ -10,48 +10,59 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
-    name: Build VietAIVoice Direct IPA
-    runs-on: macos-latest
+    name: Build VietAIVoice Direct IPA (Linux Cross-Compile)
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install Ubuntu dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git libxml2 libtinfo6 libtinfo5 libncurses6 libz3-dev xz-utils
 
-      - name: Generate Xcode project
-        working-directory: ios-app
-        run: xcodegen generate
+      - name: Setup Theos, Swift 5.8 iOS Toolchain & iPhoneOS 16.5 SDK
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export THEOS="$HOME/theos"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain"
+          curl -fSL https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz | tar -xJf - -C "$THEOS/toolchain/"
+          "$THEOS/bin/install-sdk" latest
+          ls -la "$THEOS/toolchain/linux/iphone/bin/"
+          ls -la "$THEOS/sdks/"
 
-      - name: Build unsigned Release app
+      - name: Compile Native arm64 iOS App
         working-directory: ios-app
         run: |
-          xcodebuild clean build \
-            -project VietAIVoice.xcodeproj \
-            -scheme VietAIVoice \
-            -sdk iphoneos \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+          make clean all FINALPACKAGE=1 DEBUG=0 MESSAGES=yes
 
-      - name: Package Payload into IPA (Ad-hoc Mach-O signature)
+      - name: Package Payload into VietAIVoice.ipa
         working-directory: ios-app
         run: |
-          mkdir -p Payload
-          APP_PATH=$(find build/Build/Products -name "VietAIVoice.app" -type d | head -n 1)
+          APP_PATH=$(find .theos/obj -name "VietAIVoice.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "ERROR: VietAIVoice.app not found!"
+            find .theos -maxdepth 5
             exit 1
           fi
-          cp -r "$APP_PATH" Payload/
-          codesign --force --deep --sign - "Payload/VietAIVoice.app"
+          rm -rf Payload VietAIVoice.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          if [ -x "$THEOS/toolchain/linux/iphone/bin/ldid" ]; then
+            "$THEOS/toolchain/linux/iphone/bin/ldid" -S "Payload/VietAIVoice.app/VietAIVoice"
+          fi
+          chmod +x "Payload/VietAIVoice.app/VietAIVoice"
+          ls -la "Payload/VietAIVoice.app/"
           zip -qry VietAIVoice.ipa Payload
           rm -rf Payload
           ls -lh VietAIVoice.ipa

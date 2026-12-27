@@ -30,12 +30,12 @@ struct ContentView: View {
             .navigationTitle("Đổi Giọng AI")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape.fill")
-                            .foregroundStyle(.white)
+                            .foregroundColor(.white)
                     }
                 }
             }
@@ -72,7 +72,7 @@ struct ContentView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(Color.indigo.opacity(0.32), in: Capsule())
-                .foregroundStyle(.white)
+                .foregroundColor(.white)
             }
 
             HStack(spacing: 10) {
@@ -86,10 +86,10 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(gender.title)
                                     .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundColor(.white)
                                 Text(gender.subtitle)
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.72))
+                                    .foregroundColor(.white.opacity(0.72))
                             }
                             Spacer(minLength: 0)
                         }
@@ -115,10 +115,10 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preset.shortName)
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(.white)
+                                .foregroundColor(.white)
                             Text(preset.detail)
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.68))
+                                .foregroundColor(.white.opacity(0.68))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,7 +152,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: engine.isRunning ? "stop.fill" : "mic.fill")
                         .font(.system(size: 36, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundColor(.white)
                         .frame(width: 92, height: 92)
                         .background(
                             engine.isRunning
@@ -167,16 +167,16 @@ struct ContentView: View {
 
             Text(engine.statusMessage)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundColor(.white)
 
             if engine.selectedMode == .aiRealistic {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("LỜI VỪA NÓI")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundColor(.white.opacity(0.55))
                     Text(engine.liveTranscript.isEmpty ? "Hãy chạm Micro và nói tiếng Việt..." : engine.liveTranscript)
                         .font(.body)
-                        .foregroundStyle(engine.liveTranscript.isEmpty ? .white.opacity(0.45) : .white)
+                        .foregroundColor(engine.liveTranscript.isEmpty ? .white.opacity(0.45) : .white)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(12)
@@ -185,7 +185,7 @@ struct ContentView: View {
                 Text("Đang xử lý trực tiếp trên giọng thật (nên đeo tai nghe / AirPods để tránh hú loa).")
                     .font(.caption)
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.yellow.opacity(0.9))
+                    .foregroundColor(.yellow.opacity(0.9))
             }
 
             Toggle("Chế độ tai nghe (nói liên tục)", isOn: $engine.forceHeadphoneMode)
@@ -219,17 +219,17 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Nguồn giọng hiện tại")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundColor(.white.opacity(0.55))
                 Text(engine.lastEngineSource)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundColor(.white.opacity(0.9))
             }
             Spacer()
             Button("Cài Server AI") {
                 showSettings = true
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.indigo)
+            .foregroundColor(.indigo)
         }
         .padding(14)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
@@ -238,9 +238,9 @@ struct ContentView: View {
     private func sliderRow(title: String, valueText: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double) -> some View {
         VStack(spacing: 4) {
             HStack {
-                Text(title).font(.caption).foregroundStyle(.white.opacity(0.85))
+                Text(title).font(.caption).foregroundColor(.white.opacity(0.85))
                 Spacer()
-                Text(valueText).font(.caption.weight(.bold)).foregroundStyle(.indigo)
+                Text(valueText).font(.caption.weight(.bold)).foregroundColor(.indigo)
             }
             Slider(value: value, in: range, step: step).tint(.indigo)
         }
@@ -256,7 +256,7 @@ struct ContentView: View {
                         .keyboardType(.URL)
                     Text("Để trống nếu muốn app chạy độc lập 100% trên iPhone. Nhập địa chỉ HTTP của máy tính chạy server.py để nâng cấp lên giọng Hoài Mỹ / Nam Minh giống người thật nhất.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                 }
 
                 Section(header: Text("Trạng thái thiết bị")) {
@@ -264,18 +264,18 @@ struct ContentView: View {
                         Text("Tai nghe / AirPods")
                         Spacer()
                         Text(engine.isHeadphoneConnected ? "Đã kết nối" : "Đang dùng loa ngoài")
-                            .foregroundStyle(engine.isHeadphoneConnected ? .green : .secondary)
+                            .foregroundColor(engine.isHeadphoneConnected ? Color.green : Color.secondary)
                     }
                     Button("Xóa Server URL (chạy độc lập)") {
                         engine.serverURL = ""
                     }
-                    .foregroundStyle(.red)
+                    .foregroundColor(.red)
                 }
             }
             .navigationTitle("Cài đặt Server AI")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Xong") { showSettings = false }
                 }
             }
